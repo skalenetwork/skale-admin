@@ -25,6 +25,7 @@ from core.schains.cleaner import (
     remove_schain,
     remove_schain_volume,
     remove_skaled_container,
+    run_cleaner,
 )
 from tests.utils import get_schain_struct, run_simple_ima_container, run_simple_skaled_container
 from tools.constants import NFT_CHAIN_CONFIG_WILDCARD
@@ -306,3 +307,10 @@ def test_cleanup_schain_retries_while_nginx_keeps_ports(
     assert not os.path.isdir(schain_dir_path)
     assert SChainRecord.get_by_name(schain_name).is_deleted is True
     cleanup_firewall_rules.assert_called_once_with(schain_name)
+
+
+def test_run_cleaner_passes_only_node_config_to_the_process(node_config: NodeConfig):
+    with mock.patch('core.schains.cleaner.FORK_CONTEXT') as fork_context:
+        run_cleaner(node_config)
+    fork_context.Process.assert_called_once()
+    assert fork_context.Process.call_args.kwargs['args'] == (node_config,)
