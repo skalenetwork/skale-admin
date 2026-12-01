@@ -279,12 +279,6 @@ def set_schains_sync_config_run(chain: str):
     query.execute()
 
 
-def set_schains_need_reload():
-    logger.info('Setting needs_reload=True for all sChain records')
-    query = SChainRecord.update(needs_reload=True).where(SChainRecord.needs_reload == False)  # noqa
-    query.execute()
-
-
 def upsert_schain_record(name) -> SChainRecord:
     if not SChainRecord.added(name):
         logger.debug(f'Could not find sChain record: {name}, going to add')

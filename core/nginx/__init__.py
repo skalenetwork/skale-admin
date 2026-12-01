@@ -24,6 +24,6 @@ from .config import (  # noqa
     ips_to_cidrs,
     ranges_to_cidrs,
 )
-from .manager import ChainProxyManager, NginxContainer, reload_node_proxy  # noqa
+from .manager import ChainProxyManager, NginxContainer  # noqa
 from .mode import is_rpc_proxy_mode_changed, target_rpc_proxy_mode  # noqa
 from .params import get_nginx_params, is_rpc_proxy_due, is_rpc_proxy_enabled  # noqa

@@ -246,8 +246,13 @@ class BaseSkaledChecks(IChecks):
         config = self.cfm.skaled_config
         if config is None:
             return None
-        proxy_config = build_chain_proxy_config(self.name, config, self.proxy_peers(config))
-        return proxy_config.render() if proxy_config else None
+        try:
+            proxy_config = build_chain_proxy_config(self.name, config, self.proxy_peers(config))
+            return proxy_config.render() if proxy_config else None
+        except Exception:
+            # a raising check stops the skaled monitor, the switch back to public ports included
+            logger.exception('Cannot render the nginx config of %s', self.name)
+            return None
 
     @abstractmethod
     def proxy_peers(self, config: dict) -> list[str]:

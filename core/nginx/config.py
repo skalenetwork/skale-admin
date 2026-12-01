@@ -29,11 +29,7 @@ from core.chain.ssl import is_ssl_on
 from core.config.endpoint import get_chain_ports_from_config, get_internal_chain_ports
 from core.firewall import IpRange
 from core.nginx.params import get_nginx_params
-from tools.constants import (
-    NGINX_BASE_TEMPLATE_FILEPATH,
-    NGINX_CHAIN_TEMPLATE_FILEPATH,
-    SSL_CERT_PATH,
-)
+from tools.constants import NGINX_CHAIN_TEMPLATE_FILEPATH
 
 # loopback-only location in each chain file that answers with the file's fingerprint
 PROBE_PATH = '/.skale-proxy'
@@ -57,18 +53,11 @@ def ranges_to_cidrs(ranges: Iterable[IpRange]) -> list[str]:
     return cidrs
 
 
-def render_fingerprinted(template: Template, data: dict, salt: bytes = b'') -> str:
-    """Renders with a fingerprint of the rest of the text and the salt"""
+def render_fingerprinted(template: Template, data: dict) -> str:
+    """Renders with a fingerprint of the rest of the text"""
     draft = template.render(data, fingerprint='')
-    fingerprint = hashlib.sha256(draft.encode() + salt).hexdigest()[:16]
+    fingerprint = hashlib.sha256(draft.encode()).hexdigest()[:16]
     return template.render(data, fingerprint=fingerprint)
-
-
-def render_base_config(ssl_on: bool, skale_node: bool) -> str:
-    """base.conf fingerprinted with its certificate, byte-identical to node-cli's render"""
-    template = Environment().from_string(NGINX_BASE_TEMPLATE_FILEPATH.read_text())
-    cert = SSL_CERT_PATH.read_bytes() if ssl_on and SSL_CERT_PATH.is_file() else b''
-    return render_fingerprinted(template, {'ssl': ssl_on, 'skale_node': skale_node}, cert)
 
 
 @dataclass

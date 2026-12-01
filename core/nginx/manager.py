@@ -27,18 +27,15 @@ from typing import Callable
 
 from filelock import FileLock, Timeout
 
-from core.chain.ssl import is_ssl_on
 from core.config.endpoint import get_local_chain_http_endpoint_from_config
 from core.config.schain.file_manager import ConfigFileManager
-from core.nginx.config import PROBE_PATH, render_base_config
+from core.nginx.config import PROBE_PATH
 from tools.constants import (
-    NGINX_BASE_CONFIG_FILEPATH,
     NGINX_CHAINS_PATH,
     NGINX_CONTAINER_NAME,
     NGINX_LOCK_PATH,
 )
 from tools.docker_utils import DockerUtils
-from tools.helper import is_fair
 
 logger = logging.getLogger(__name__)
 
@@ -51,9 +48,6 @@ POLL_INTERVAL_SECONDS = 0.5
 WATCHDOG_HTTP_PORT = 3009
 # stub_status in base.conf, the compose healthcheck asks it too
 STATUS_URL = f'http://127.0.0.1:{WATCHDOG_HTTP_PORT}/nginx-status'
-# nginx binds all listeners of a new config or none, so one base.conf server speaks for all
-BASE_PROBE_URL = f'http://127.0.0.1:{WATCHDOG_HTTP_PORT}{PROBE_PATH}'
-BASE_HEADER = '# node base config, rendered by node-cli and skale-admin: fingerprint '
 
 CHAIN_HEADER = re.compile(
     r'# sChain (?P<chain>\S+), rendered by skale-admin: '
@@ -161,7 +155,6 @@ def apply_config(
     path: Path,
     text: str | None,
     applied: Callable[[], bool],
-    drop_unserved: bool = True,
 ) -> bool:
     """Write or remove a file and reload, rolling back unless `applied` confirms nginx runs it"""
     previous = _read(path)
@@ -184,7 +177,7 @@ def apply_config(
         with suppress(Exception):
             # a file nginx does not run can only block its next start, for every chain on the node
             unserved = unserved or not nginx.is_running()
-        _write(path, None if unserved and drop_unserved else previous)
+        _write(path, None if unserved else previous)
         return False
     logger.info('%s %s', 'Removed' if text is None else 'Applied', path)
     return True
@@ -246,28 +239,3 @@ class ChainProxyManager:
 
     def remove(self) -> bool:
         return self.sync(None)
-
-
-def base_fingerprint(text: str) -> str | None:
-    first_line = text.split('\n', 1)[0]
-    return first_line.removeprefix(BASE_HEADER) if first_line.startswith(BASE_HEADER) else None
-
-
-def reload_node_proxy(dutils: DockerUtils | None = None) -> bool:
-    """Re-render base.conf as node-cli does and reload; False when nginx did not take it"""
-    if not NGINX_BASE_CONFIG_FILEPATH.parent.is_dir():
-        logger.warning('nginx layout is missing, node-cli reloads nginx itself')
-        return True
-    ssl_on, skale_node = is_ssl_on(), not is_fair()
-    text = render_base_config(ssl_on, skale_node)
-    answer = f'base {base_fingerprint(text)}'
-    nginx = NginxContainer(dutils=dutils)
-    return locked(
-        lambda: apply_config(
-            nginx,
-            NGINX_BASE_CONFIG_FILEPATH,
-            text,
-            applied=lambda: nginx.answers(BASE_PROBE_URL) == answer,
-            drop_unserved=False,
-        )
-    )

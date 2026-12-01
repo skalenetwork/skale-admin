@@ -20,11 +20,9 @@ from core.nginx import (
     is_rpc_proxy_enabled,
     is_rpc_proxy_mode_changed,
     ranges_to_cidrs,
-    reload_node_proxy,
     target_rpc_proxy_mode,
 )
-from core.nginx.config import render_base_config
-from core.nginx.manager import BASE_PROBE_URL, NginxReloadError, base_fingerprint, chain_probe
+from core.nginx.manager import NginxReloadError, chain_probe
 
 PORTS = {'http': 10003, 'ws': 10002, 'https': 10008, 'wss': 10007}
 LIMITS = {
@@ -59,16 +57,11 @@ def chain_answers(text: str) -> dict[str, str]:
     return dict([probe]) if probe else {}
 
 
-def base_answers(text: str) -> dict[str, str]:
-    return {BASE_PROBE_URL: f'base {base_fingerprint(text)}'}
-
-
 class FakeNginx:
     """Answers for the file it loaded at its last accepted reload or start, like nginx"""
 
-    def __init__(self, filepath: Path, answers_for=chain_answers) -> None:
+    def __init__(self, filepath: Path) -> None:
         self.filepath = filepath
-        self.answers_for = answers_for
         self.running = True
         self.can_start = True
         # the container runs before its nginx master does
@@ -104,7 +97,7 @@ class FakeNginx:
     def answers(self, url: str) -> str | None:
         if not self.running or self.loaded is None:
             return None
-        return self.answers_for(self.loaded).get(url)
+        return chain_answers(self.loaded).get(url)
 
 
 @pytest.fixture
@@ -558,71 +551,3 @@ def test_nginx_container_ensure_running():
     dutils.is_container_running.side_effect = [False]
     container.restart.side_effect = docker.errors.APIError('')
     assert not nginx.ensure_running()
-
-
-def test_render_base_config(tmp_path):
-    cert = tmp_path / 'ssl_cert'
-    with mock.patch('core.nginx.config.SSL_CERT_PATH', cert):
-        fair = render_base_config(ssl_on=False, skale_node=False)
-        cert.write_text('first')
-        first = render_base_config(ssl_on=True, skale_node=True)
-        cert.write_text('second')
-        second = render_base_config(ssl_on=True, skale_node=True)
-    assert 'listen 80;' not in fair
-    assert 'listen 443 ssl;' in first
-    fingerprint = base_fingerprint(first)
-    assert first.count(f"return 200 'base {fingerprint}';") == 1
-    # a new certificate is a new file for nginx to answer for
-    assert base_fingerprint(second) != fingerprint
-    assert base_fingerprint('server {}') is None
-
-
-@pytest.fixture
-def base_nginx(tmp_path):
-    filepath = tmp_path / 'conf.d' / 'base.conf'
-    filepath.parent.mkdir()
-    nginx = FakeNginx(filepath, answers_for=base_answers)
-    with (
-        mock.patch('core.nginx.manager.NGINX_BASE_CONFIG_FILEPATH', filepath),
-        mock.patch('core.nginx.manager.NGINX_LOCK_PATH', tmp_path / '.chains.lock'),
-        mock.patch('core.nginx.manager.NginxContainer', return_value=nginx),
-        mock.patch('core.nginx.manager.is_ssl_on', return_value=False),
-        mock.patch('core.nginx.manager.is_fair', return_value=False),
-        mock.patch('core.nginx.manager.APPLY_TIMEOUT_SECONDS', 0.2),
-        mock.patch('core.nginx.manager.POLL_INTERVAL_SECONDS', 0.05),
-    ):
-        yield nginx
-
-
-def test_reload_node_proxy(base_nginx):
-    stale = render_base_config(ssl_on=False, skale_node=False)
-    text = render_base_config(ssl_on=False, skale_node=True)
-    base_nginx.filepath.write_text(stale)
-    base_nginx.loaded = stale
-    base_nginx.port_busy = True
-    # nginx keeps the file it runs, and so does the disk
-    assert not reload_node_proxy()
-    assert base_nginx.filepath.read_text() == stale
-    # the render is on disk but nginx runs the stale file: base.conf is never dropped
-    base_nginx.filepath.write_text(text)
-    assert not reload_node_proxy()
-    assert base_nginx.filepath.read_text() == text
-
-    base_nginx.port_busy = False
-    assert reload_node_proxy()
-    assert base_nginx.loaded == text
-    assert reload_node_proxy()
-    assert base_nginx.reloads == 3
-
-    with (
-        FileLock(base_nginx.filepath.parent.parent / '.chains.lock'),
-        mock.patch('core.nginx.manager.LOCK_TIMEOUT_SECONDS', 0.1),
-    ):
-        assert not reload_node_proxy()
-
-
-def test_reload_node_proxy_without_layout(tmp_path):
-    missing = tmp_path / 'missing' / 'base.conf'
-    with mock.patch('core.nginx.manager.NGINX_BASE_CONFIG_FILEPATH', missing):
-        assert reload_node_proxy()
-    assert not missing.exists()

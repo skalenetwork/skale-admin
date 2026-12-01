@@ -10,8 +10,8 @@ import docker
 import pytest
 from jinja2 import Environment
 
-from core.nginx import ChainProxyConfig, ChainProxyManager, reload_node_proxy
-from core.nginx.manager import BASE_PROBE_URL, base_fingerprint, wait_for
+from core.nginx import ChainProxyConfig, ChainProxyManager
+from core.nginx.manager import wait_for
 from tests.utils import generate_cert
 from tools.constants import CONFIG_FOLDER, NGINX_CONTAINER_NAME, NGINX_TEMPLATE_DIR
 from tools.docker_utils import DockerUtils
@@ -487,18 +487,10 @@ def test_chain_proxy_starts_stopped_nginx(nginx_container, manager, dutils):
     assert post(nginx_container, '127.0.0.1') == ['200']
 
 
-def test_node_proxy_reload_is_verified(nginx_container, nginx_dir, dutils):
-    filepath = nginx_dir / 'conf.d' / 'base.conf'
-    with (
-        mock.patch('core.nginx.manager.NGINX_BASE_CONFIG_FILEPATH', filepath),
-        mock.patch('core.nginx.manager.NGINX_LOCK_PATH', nginx_dir / '.chains.lock'),
-        mock.patch('core.nginx.manager.is_ssl_on', return_value=False),
-        mock.patch('core.nginx.manager.is_fair', return_value=False),
-    ):
-        assert reload_node_proxy(dutils)
-    answer = f'base {base_fingerprint(filepath.read_text())}'
+def test_base_probe_answers_loopback_only(nginx_container):
+    # node-cli reads the fingerprint of the base.conf that nginx runs here
+    assert curl(nginx_container, 'http://127.0.0.1:3009/.skale-proxy').startswith('base ')
     ip = container_ip(nginx_container)
-    assert curl(nginx_container, BASE_PROBE_URL) == answer
     for port, expected_code in ((3009, '403'), (80, '404')):
         code = curl(
             nginx_container,

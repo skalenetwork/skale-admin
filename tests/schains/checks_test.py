@@ -27,6 +27,7 @@ from tests.utils import (
     request_mock,
     response_mock,
 )
+from tools.constants import NGINX_CHAIN_TEMPLATE_FILEPATH
 from tools.constants.containers import IMA_CONTAINER, SKALED_CONTAINER
 from tools.helper import read_json
 from web.models.schain import SChainRecord, upsert_schain_record
@@ -364,6 +365,29 @@ def test_nginx_config_check(schain_db, schain_config, tmp_path):
             assert schain_checks.expected_nginx_config() == expected
             res = schain_checks.nginx_config
             assert res.data == {'synced': True, 'mode': False}
+
+
+def test_nginx_config_check_survives_unfit_stream(schain_db, schain_config, tmp_path):
+    record = SChainRecord.get_by_name(schain_db)
+    record.set_rpc_proxy_mode(True)
+    checks = SkaledChecks(schain_db, record, rule_controller=mock.Mock(), dutils=mock.Mock())
+    params = {'rpc_proxy_timestamp': 0, 'njs': False, 'limits': NGINX_LIMITS}
+    without_burst = {key: value for key, value in NGINX_LIMITS.items() if key != 'burst'}
+    unfit = (
+        ({'rpc_proxy_timestamp': 0}, NGINX_CHAIN_TEMPLATE_FILEPATH),
+        ({**params, 'limits': without_burst}, NGINX_CHAIN_TEMPLATE_FILEPATH),
+        (params, tmp_path / 'missing.conf.j2'),
+    )
+    for stream_params, template in unfit:
+        with (
+            mock.patch('core.nginx.params.get_nginx_params', return_value=stream_params),
+            mock.patch('core.nginx.config.get_nginx_params', return_value=stream_params),
+            mock.patch('core.nginx.config.NGINX_CHAIN_TEMPLATE_FILEPATH', template),
+        ):
+            assert checks.expected_nginx_config() is None
+            # the other checks still run, and the red mode moves skaled back to the public ports
+            assert checks.get_all(log=False, needed=['nginx_config']) == {'nginx_config': False}
+            assert checks.nginx_config.data == {'synced': False, 'mode': False}
 
 
 def test_nginx_proxy_peers_follow_nodes_and_sync_ranges(

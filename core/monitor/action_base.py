@@ -169,7 +169,7 @@ class BaseSkaledActionManager(BaseActionManager):
             if self.chain_record.rpc_proxy_mode and expected is None:
                 logger.error(
                     'Cannot generate nginx config for %s: '
-                    'chain config or nginx parameters are missing',
+                    'chain config or nginx parameters are missing or invalid',
                     self.chain_name,
                 )
                 return False
