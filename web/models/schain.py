@@ -81,6 +81,7 @@ class SChainRecord(BaseModel):
     snapshot_from = CharField(default='')
     restart_count = IntegerField(default=0)
     failed_rpc_count = IntegerField(default=0)
+    rpc_proxy_mode = BooleanField(default=False)
 
     ssl_change_date = DateTimeField(default=datetime.now())
 
@@ -138,6 +139,7 @@ class SChainRecord(BaseModel):
             'snapshot_from': record.snapshot_from,
             'restart_count': record.restart_count,
             'failed_rpc_count': record.failed_rpc_count,
+            'rpc_proxy_mode': record.rpc_proxy_mode,
         }
 
     def dkg_started(self):
@@ -221,6 +223,11 @@ class SChainRecord(BaseModel):
         self.ssl_change_date = value
         self.save()
 
+    def set_rpc_proxy_mode(self, value: bool) -> None:
+        logger.info(f'Changing rpc_proxy_mode for {self.name} to {value}')
+        self.rpc_proxy_mode = value
+        self.save()
+
     def set_force_skaled_start(self, value: bool) -> None:
         logger.warning(f'force_skaled_start is not implemented SChainRecord ({self.name})')
 
@@ -269,12 +276,6 @@ def set_schains_sync_config_run(chain: str):
         query = SChainRecord.update(sync_config_run=True).where(
             SChainRecord.sync_config_run == False and SChainRecord.name == chain  # noqa
         )
-    query.execute()
-
-
-def set_schains_need_reload():
-    logger.info('Setting needs_reload=True for all sChain records')
-    query = SChainRecord.update(needs_reload=True).where(SChainRecord.needs_reload == False)  # noqa
     query.execute()
 
 
