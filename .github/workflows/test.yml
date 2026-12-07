@@ -2,11 +2,6 @@ name: Test
 
 on: [push]
 
-env:
-  MANAGER_TAG: 1.14.0-stable.0
-  IMA_TAG: 2.3.0-beta.3
-  SGX_WALLET_TAG: 1.10.4-beta.0
-
 jobs:
   test:
     runs-on: ubuntu-24.04
@@ -45,38 +40,6 @@ jobs:
           sudo rm -rf /usr/local/share/android || true
           sudo rm -rf /usr/local/share/Android || true
 
-      - name: Cache Docker images
-        id: cache-docker
-        uses: actions/cache@v6
-        with:
-          path: /tmp/docker-images
-          key: docker-images-v1-${{ runner.os }}-${{ env.MANAGER_TAG }}-${{ env.IMA_TAG }}
-
-      - name: Load or Pull Docker images
-        run: |
-          mkdir -p /tmp/docker-images
-
-          IMAGES=(
-            "skalenetwork/skale-manager:$MANAGER_TAG"
-          )
-          if [ "${{ matrix.type }}" == "core" ]; then
-            IMAGES+=("skalenetwork/ima-contracts:$IMA_TAG")
-          fi
-
-          for IMAGE in "${IMAGES[@]}"; do
-            TAR_FILE="/tmp/docker-images/$(echo $IMAGE | tr '/:' '_').tar"
-
-            if [ -f "$TAR_FILE" ]; then
-              echo "Loading $IMAGE from cache..."
-              docker load -i "$TAR_FILE"
-            else
-              echo "Pulling $IMAGE..."
-              docker pull "$IMAGE"
-              echo "Saving $IMAGE to cache..."
-              docker save "$IMAGE" -o "$TAR_FILE"
-            fi
-          done
-
       - name: Deploy skaled
         if: ${{ matrix.type == 'fair' }}
         run: |
@@ -85,13 +48,11 @@ jobs:
       - name: Deploy manager
         run: |
           bash ./helper-scripts/deploy_manager.sh
-          docker rmi -f skalenetwork/skale-manager:$MANAGER_TAG
 
       - name: Deploy IMA
         if: ${{ matrix.type == 'core' }}
         run: |
           bash ./helper-scripts/deploy_ima.sh
-          docker rmi -f skalenetwork/ima-contracts:$IMA_TAG
 
       - name: Run sgx wallet sim
         run: |
