@@ -21,7 +21,7 @@ dependencies = [
     "statsd==4.0.1",
     "psutil==7.2.2",
     "colorful==0.5.8",
-    "filelock==4.2.11",
+    "filelock==4.3.3",
     "skale.py==8.0dev3",
     "APScheduler==3.11.3",
     "pyyaml==6.0.3",
