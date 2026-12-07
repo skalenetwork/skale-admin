@@ -33,13 +33,6 @@ jobs:
           . ./scripts/export_env.sh
           printenv >> $GITHUB_ENV
 
-      - name: Cleanup runner
-        run: |
-          sudo rm -rf /usr/local/lib/android || true
-          sudo rm -rf /opt/android-sdk || true
-          sudo rm -rf /usr/local/share/android || true
-          sudo rm -rf /usr/local/share/Android || true
-
       - name: Deploy skaled
         if: ${{ matrix.type == 'fair' }}
         run: |
@@ -63,9 +56,21 @@ jobs:
           . ./scripts/export_env.sh
           printenv >> $GITHUB_ENV
 
+      - name: Show stats before tests
+        if: always()
+        run: |
+          sudo lsblk -f
+          docker system df
+
       - name: Run ${{ matrix.type }} tests
         run: |
           bash ./scripts/run_${{ matrix.type }}_tests.sh
+
+      - name: Show stats after tests
+        if: always()
+        run: |
+          sudo lsblk -f
+          docker system df
 
       - name: Normalize coverage filename
         run: |
