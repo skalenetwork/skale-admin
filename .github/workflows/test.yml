@@ -72,52 +72,8 @@ jobs:
           sudo lsblk -f
           docker system df
 
-      - name: Normalize coverage filename
-        run: |
-          if [ -f .coverage ]; then
-            mv .coverage .coverage.${{ matrix.type }}
-          fi
-
-      - name: Upload coverage artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: coverage-${{ matrix.type }}
-          path: .coverage.${{ matrix.type }}*
-          include-hidden-files: true
-          if-no-files-found: warn
-
-  codecov:
-    runs-on: ubuntu-24.04
-    needs: test
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: true
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.3.3
-        with:
-          version: "0.13.8"
-          enable-cache: true
-
-      - name: Set up Python 3.14
-        run: uv python install 3.14
-
-      - name: Install python dependencies
-        run: uv sync --all-extras
-
-      - name: Download coverage artifacts
-        uses: actions/download-artifact@v8
-        with:
-          pattern: coverage-*
-          path: coverage-artifacts
-          merge-multiple: true
-
-      - name: Combine coverage
-        run: |
-          cp coverage-artifacts/.coverage.* .
-          uv run coverage combine
-          uv run coverage xml -o coverage.xml
+      - name: Write coverage report
+        run: uv run coverage xml -o coverage.xml
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v7
