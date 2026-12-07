@@ -88,7 +88,7 @@ class APIAuthApplicationsTest(unittest.TestCase):
             for api in self.apis:
                 with self.subTest(api=api.__name__):
                     with patch.object(api, 'wait_until_admin_inited') as wait:
-                        response = api.app.test_client().post('/api/v1/ssl/upload')
+                        response = api.app.test_client().get('/api/v1/info/sgx-options')
                         self.assertEqual(response.status_code, 503)
                         wait.assert_not_called()
         finally:
@@ -147,12 +147,14 @@ class APIAuthApplicationsTest(unittest.TestCase):
                 stack.enter_context(patch.object(api, 'DockerUtils'))
                 if hasattr(api, 'get_database'):
                     stack.enter_context(patch.object(api, 'get_database'))
-                original = api.app.view_functions['ssl.upload']
+                original = api.app.view_functions['info.sgx_options']
                 handler = Mock(return_value={'status': 'ok', 'payload': {}})
                 handler.cli_only = original.cli_only
-                stack.enter_context(patch.dict(api.app.view_functions, {'ssl.upload': handler}))
-                response = api.app.test_client().post(
-                    '/api/v1/ssl/upload', headers={'Authorization': f'Bearer {TOKEN}'}
+                stack.enter_context(
+                    patch.dict(api.app.view_functions, {'info.sgx_options': handler})
+                )
+                response = api.app.test_client().get(
+                    '/api/v1/info/sgx-options', headers={'Authorization': f'Bearer {TOKEN}'}
                 )
                 self.assertEqual(response.status_code, 200)
                 wait.assert_called_once()
