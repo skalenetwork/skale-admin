@@ -2,11 +2,6 @@ name: Test
 
 on: [push]
 
-env:
-  MANAGER_TAG: 1.14.0-stable.0
-  IMA_TAG: 2.3.0-beta.3
-  SGX_WALLET_TAG: 1.10.4-beta.0
-
 jobs:
   test:
     runs-on: ubuntu-24.04
@@ -38,45 +33,6 @@ jobs:
           . ./scripts/export_env.sh
           printenv >> $GITHUB_ENV
 
-      - name: Cleanup runner
-        run: |
-          sudo rm -rf /usr/local/lib/android || true
-          sudo rm -rf /opt/android-sdk || true
-          sudo rm -rf /usr/local/share/android || true
-          sudo rm -rf /usr/local/share/Android || true
-
-      - name: Cache Docker images
-        id: cache-docker
-        uses: actions/cache@v6
-        with:
-          path: /tmp/docker-images
-          key: docker-images-v1-${{ runner.os }}-${{ env.MANAGER_TAG }}-${{ env.IMA_TAG }}
-
-      - name: Load or Pull Docker images
-        run: |
-          mkdir -p /tmp/docker-images
-
-          IMAGES=(
-            "skalenetwork/skale-manager:$MANAGER_TAG"
-          )
-          if [ "${{ matrix.type }}" == "core" ]; then
-            IMAGES+=("skalenetwork/ima-contracts:$IMA_TAG")
-          fi
-
-          for IMAGE in "${IMAGES[@]}"; do
-            TAR_FILE="/tmp/docker-images/$(echo $IMAGE | tr '/:' '_').tar"
-
-            if [ -f "$TAR_FILE" ]; then
-              echo "Loading $IMAGE from cache..."
-              docker load -i "$TAR_FILE"
-            else
-              echo "Pulling $IMAGE..."
-              docker pull "$IMAGE"
-              echo "Saving $IMAGE to cache..."
-              docker save "$IMAGE" -o "$TAR_FILE"
-            fi
-          done
-
       - name: Deploy skaled
         if: ${{ matrix.type == 'fair' }}
         run: |
@@ -85,13 +41,11 @@ jobs:
       - name: Deploy manager
         run: |
           bash ./helper-scripts/deploy_manager.sh
-          docker rmi -f skalenetwork/skale-manager:$MANAGER_TAG
 
       - name: Deploy IMA
         if: ${{ matrix.type == 'core' }}
         run: |
           bash ./helper-scripts/deploy_ima.sh
-          docker rmi -f skalenetwork/ima-contracts:$IMA_TAG
 
       - name: Run sgx wallet sim
         run: |
@@ -102,56 +56,24 @@ jobs:
           . ./scripts/export_env.sh
           printenv >> $GITHUB_ENV
 
+      - name: Show stats before tests
+        if: always()
+        run: |
+          sudo lsblk -f
+          docker system df
+
       - name: Run ${{ matrix.type }} tests
         run: |
           bash ./scripts/run_${{ matrix.type }}_tests.sh
 
-      - name: Normalize coverage filename
+      - name: Show stats after tests
+        if: always()
         run: |
-          if [ -f .coverage ]; then
-            mv .coverage .coverage.${{ matrix.type }}
-          fi
+          sudo lsblk -f
+          docker system df
 
-      - name: Upload coverage artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: coverage-${{ matrix.type }}
-          path: .coverage.${{ matrix.type }}*
-          include-hidden-files: true
-          if-no-files-found: warn
-
-  codecov:
-    runs-on: ubuntu-24.04
-    needs: test
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: true
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.3.3
-        with:
-          version: "0.13.8"
-          enable-cache: true
-
-      - name: Set up Python 3.14
-        run: uv python install 3.14
-
-      - name: Install python dependencies
-        run: uv sync --all-extras
-
-      - name: Download coverage artifacts
-        uses: actions/download-artifact@v8
-        with:
-          pattern: coverage-*
-          path: coverage-artifacts
-          merge-multiple: true
-
-      - name: Combine coverage
-        run: |
-          cp coverage-artifacts/.coverage.* .
-          uv run coverage combine
-          uv run coverage xml -o coverage.xml
+      - name: Write coverage report
+        run: uv run coverage xml -o coverage.xml
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v7
