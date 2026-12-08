@@ -27,7 +27,7 @@ from core.monitor.schain.monitor_skaled import (
 )
 from core.schains.exit_scheduler import ExitScheduleFileManager
 from core.schains.external_config import ExternalConfig
-from tests.utils import CURRENT_TS, TEST_TASK_SLEEP
+from tests.utils import CURRENT_TS, TEST_TASK_SLEEP, run_custom_schain_container
 from tools.docker_utils import DockerUtils
 from web.models.schain import SChainRecord
 
@@ -472,6 +472,30 @@ def test_backup_skaled_monitor(skaled_am, skaled_checks, clean_docker, dutils):
     assert dutils.safe_get_container(f'sk_ima_{skaled_am.name}')
 
 
+def test_backup_skaled_monitor_repair_requested(
+    skaled_am, skaled_checks, skaled_status_repair, schain_db, clean_docker, dutils
+):
+    SChainRecord.get_by_name(schain_db).set_backup_run(True)
+    run_custom_schain_container(dutils, schain_db, entrypoint=['sh', 'exit', '1'])
+    # To make sure container exited
+    time.sleep(2)
+
+    mon = BackupSkaledMonitor(skaled_am, skaled_checks)
+    mon.execute()
+    assert not SChainRecord.get_by_name(schain_db).backup_run
+
+
+def test_backup_skaled_monitor_skaled_not_started(
+    skaled_am, skaled_checks, skaled_status, schain_db, clean_docker
+):
+    SChainRecord.get_by_name(schain_db).set_backup_run(True)
+
+    mon = BackupSkaledMonitor(skaled_am, skaled_checks)
+    with mock.patch('core.chain.containers.is_volume_exists', return_value=False):
+        mon.execute()
+    assert SChainRecord.get_by_name(schain_db).backup_run
+
+
 def test_repair_skaled_monitor(skaled_am, skaled_checks, clean_docker, dutils):
     mon = RepairSkaledMonitor(skaled_am, skaled_checks)
     ts_before = time.time()
@@ -486,6 +510,37 @@ def test_repair_skaled_monitor(skaled_am, skaled_checks, clean_docker, dutils):
     assert '--download-snapshot' in dutils.get_cmd(schain_container.id)
     assert dutils.get_container_created_ts(schain_container.id) > ts_before
     assert not dutils.safe_get_container(f'sk_ima_{skaled_am.name}')
+
+
+def test_repair_skaled_monitor_exit_time_reached(
+    skaled_am,
+    skaled_checks: SkaledChecks,
+    dutils,
+    clean_docker,
+    upstreams,
+    skaled_status_exit_time_reached,
+    remove_schain_config_file,
+):
+    name = skaled_checks.name
+    ts_before = time.time()
+    time.sleep(1)
+    mon = RepairSkaledMonitor(skaled_am, skaled_checks)
+    mon.execute()
+    assert (
+        os.stat(os.path.join(schain_config_dir(name), f'schain_{name}.json')).st_mtime > ts_before
+    )
+    schain_container = dutils.safe_get_container(f'sk_skaled_{name}')
+    assert schain_container
+    assert '--download-snapshot' in dutils.get_cmd(schain_container.id)
+
+
+def test_repair_skaled_monitor_keeps_config(
+    skaled_am, skaled_checks_outdated_config, skaled_status, clean_docker
+):
+    mon = RepairSkaledMonitor(skaled_am, skaled_checks_outdated_config)
+    with mock.patch.object(skaled_am, 'update_config') as update_config_mock:
+        mon.execute()
+    update_config_mock.assert_not_called()
 
 
 def test_group_reload_skaled_monitor(
