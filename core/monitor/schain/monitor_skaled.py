@@ -104,6 +104,11 @@ class RepairSkaledMonitor(BaseSChainSkaledMonitor):
             self.checks.exit_code_ok.status,
         )
         self.am.cleanup_schain_docker_entity()
+        if self.am.skaled_status.exit_time_reached and not self.checks.config_updated:
+            # Skaled stopped at its scheduled exit to switch config. The status that
+            # records it is removed below, so UpdateConfigSkaledMonitor would never run
+            logger.info('Exit time reached, syncing config before repair')
+            self.am.update_config()
         self.am.cleanup_skaled_state_files()
         if not self.checks.firewall_rules:
             self.am.firewall_rules()
@@ -143,6 +148,10 @@ class BackupSkaledMonitor(BaseSChainSkaledMonitor):
         if not self.checks.ima_container:
             self.am.ima_container()
         if skaled_started:
+            self.am.disable_backup_run()
+        elif is_skaled_repair_requested(self.am.skaled_status):
+            # Backup mode is checked before repair mode, keeping it would block the repair
+            logger.warning('Skaled requested repair, leaving backup mode to repair mode')
             self.am.disable_backup_run()
         else:
             logger.warning('Skaled was not started, keeping backup mode')
@@ -319,12 +328,17 @@ def is_new_node_mode(schain_record: SChainRecord, finish_ts: Optional[int]) -> b
     return finish_ts > ts and secret_shares_number == 1
 
 
+def is_skaled_repair_requested(skaled_status: Optional[SkaledStatus]) -> bool:
+    if skaled_status is None:
+        return False
+    return bool(skaled_status.clear_data_dir and skaled_status.start_from_snapshot)
+
+
 def is_skaled_repair_internal(check_status: Dict, skaled_status: Optional[SkaledStatus]) -> bool:
     if skaled_status is None:
         return False
     skaled_status.log()
-    needs_repair = skaled_status.clear_data_dir and skaled_status.start_from_snapshot
-    return not check_status['skaled_container'] and needs_repair
+    return not check_status['skaled_container'] and is_skaled_repair_requested(skaled_status)
 
 
 def no_config(check_status: Dict) -> bool:
