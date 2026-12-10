@@ -25,6 +25,7 @@ from skale_core.settings import get_settings
 
 from core.chain.runner import (
     get_container_image,
+    get_ima_container_rpc_url,
     get_ima_container_time_frame,
     get_image_name,
     is_container_exists,
@@ -37,7 +38,8 @@ from core.chain.runner import (
 from core.chain.ssl import update_ssl_change_date
 from core.chain.status import SkaledStatus
 from core.chain.volume import is_volume_exists
-from core.ima.container import ImaData, get_ima_time_frame
+from core.ima.container import ImaData, get_ima_time_frame, get_localhost_http_endpoint
+from core.nginx import ChainProxyManager, target_rpc_proxy_mode
 from core.redis.chain_record import ChainRecord
 from core.types.chain import ChainName
 from tools.constants.containers import IMA_CONTAINER, SKALED_CONTAINER
@@ -59,22 +61,29 @@ def monitor_skaled_container(
     dutils: Optional[DockerUtils] = None,
     passive_node: bool = False,
     historic_state: bool = False,
-) -> None:
+    part_of_node: Optional[int] = None,
+) -> bool:
     dutils = dutils or DockerUtils()
     logger.info(f'Monitoring skaled container for {chain_name}')
 
     if not is_volume_exists(chain_name, passive_node=passive_node, dutils=dutils):
         logger.error(f'Data volume for chain {chain_name} does not exist')
-        return
+        return False
 
     if skaled_status.exit_time_reached and abort_on_exit:
         logger.info(f'{chain_name} - Skipping container monitor: exit time reached')
         skaled_status.log()
         chain_record.reset_failed_counters()
-        return
+        return False
 
     if not is_container_exists(chain_name, dutils=dutils):
         logger.info(f"Chain {chain_name}: container doesn't exist")
+        # a new container goes behind nginx only if nginx is there to serve the public ports
+        rpc_proxy = target_rpc_proxy_mode(current=False, dutils=dutils)
+        if not rpc_proxy and not ChainProxyManager(chain_name, dutils=dutils).remove():
+            # skaled binds the public ports itself, so nginx has to let go of them first
+            logger.error('Chain %s: nginx still serves the public ports, not starting', chain_name)
+            return False
         run_skaled_container(
             chain_name=chain_name,
             download_snapshot=download_snapshot,
@@ -83,17 +92,20 @@ def monitor_skaled_container(
             snapshot_from=snapshot_from,
             passive_node=passive_node,
             historic_state=historic_state,
+            part_of_node=part_of_node,
+            rpc_proxy=rpc_proxy,
         )
+        chain_record.set_rpc_proxy_mode(rpc_proxy)
         update_ssl_change_date(chain_record)
         chain_record.reset_failed_counters()
         chain_record.set_force_skaled_start(False)
-        return
+        return True
 
     if skaled_status.clear_data_dir and skaled_status.start_from_snapshot:
         logger.info(f'{chain_name} - Skipping container monitor: skaled should be repaired')
         skaled_status.log()
         chain_record.reset_failed_counters()
-        return
+        return False
 
     if is_skaled_container_failed(chain_name, dutils=dutils):
         restart_count = cast(int, chain_record.restart_count)
@@ -111,6 +123,7 @@ def monitor_skaled_container(
     else:
         chain_record.set_restart_count(0)
         chain_record.set_snapshot_from('')
+    return True
 
 
 def monitor_ima_container(
@@ -118,6 +131,7 @@ def monitor_ima_container(
     ima_data: ImaData,
     migration_ts: int = 0,
     dutils: DockerUtils | None = None,
+    part_of_node: Optional[int] = None,
 ) -> None:
     dutils = dutils or DockerUtils()
 
@@ -148,12 +162,24 @@ def monitor_ima_container(
         image = get_image_name(image_type=IMA_CONTAINER, new=False)
     logger.debug('IMA time frame %d', time_frame)
 
+    if container_exists:
+        rpc_url = get_localhost_http_endpoint(chain_name)
+        if get_ima_container_rpc_url(chain_name, dutils) != rpc_url:
+            logger.info('%s Removing IMA container, skaled moved to other RPC ports', chain_name)
+            remove_container(chain_name, IMA_CONTAINER, dutils)
+            container_exists = False
+
     if not container_exists:
         logger.info(
             '%s No IMA container, creating, image %s, time frame %d', chain_name, image, time_frame
         )
         run_ima_container(
-            chain_name, ima_data.chain_id, image=image, time_frame=time_frame, dutils=dutils
+            chain_name,
+            ima_data.chain_id,
+            image=image,
+            time_frame=time_frame,
+            dutils=dutils,
+            part_of_node=part_of_node,
         )
     else:
         logger.debug('Chain %s: IMA container exists, but not running, skipping', chain_name)

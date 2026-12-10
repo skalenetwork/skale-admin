@@ -26,11 +26,11 @@ from typing import Any, Dict, Optional
 
 from core.chain.rpc import handle_failed_skaled_rpc
 from core.chain.runner import get_container_name, is_container_exists
-from core.chain.status import init_skaled_status
+from core.chain.status import init_skaled_status, rm_skaled_status
 from core.checks.base import BaseSkaledChecks
 from core.config.schain.file_manager import ConfigFileManager
 from core.firewall import IRuleController
-from core.node_config import NodeConfig
+from core.nginx import ChainProxyManager, is_rpc_proxy_due, is_rpc_proxy_enabled
 from core.redis.chain_record import ChainRecord
 from core.schains.cleaner import remove_schain_volume, remove_skaled_container
 from core.schains.exit_scheduler import ExitScheduleFileManager
@@ -38,7 +38,6 @@ from core.types.chain import ChainName
 from tools.constants.containers import SKALED_CONTAINER
 from tools.docker_utils import DockerUtils
 from tools.node_options import NodeOptions
-from tools.notifications.messages import notify_repair_mode
 from tools.resources import get_statsd_client
 from tools.str_formatters import arguments_list_string
 from web.models.schain import SChainRecord
@@ -104,7 +103,6 @@ class BaseSkaledActionManager(BaseActionManager):
         chain_name: ChainName,
         rule_controller: IRuleController,
         checks: BaseSkaledChecks,
-        node_config: NodeConfig,
         dutils: DockerUtils | None = None,
         node_options: NodeOptions | None = None,
         post_run_delay: int = CONTAINER_POST_RUN_DELAY,
@@ -112,7 +110,6 @@ class BaseSkaledActionManager(BaseActionManager):
     ):
         self.chain_name = chain_name
         self.checks = checks
-        self.node_config = node_config
         self.rule_controller = rule_controller
         self.schain_cleanup_timeout = schain_cleanup_timeout
 
@@ -160,6 +157,38 @@ class BaseSkaledActionManager(BaseActionManager):
         if type(self.chain_record) is ChainRecord:  # todo: remove after migration to ChainRecord
             self.chain_record.set_restart_ts(0)
         initial_status = self.skaled_container(abort_on_exit=abort_on_exit)
+        # scheduled FAIR restarts run outside a monitor, nginx has to follow the new ports here
+        self.nginx_config()
+        return initial_status
+
+    @BaseActionManager.monitor_block
+    def nginx_config(self) -> bool:
+        initial_status = self.checks.nginx_config.status
+        if not initial_status:
+            expected = self.checks.expected_nginx_config()
+            if self.chain_record.rpc_proxy_mode and expected is None:
+                logger.error(
+                    'Cannot generate nginx config for %s: '
+                    'chain config or nginx parameters are missing or invalid',
+                    self.chain_name,
+                )
+                return False
+            enabled = is_rpc_proxy_enabled()
+            if is_rpc_proxy_due() and not enabled:
+                logger.error(
+                    'Cannot generate nginx config for %s: '
+                    'nginx layout is missing; update the node with node-cli',
+                    self.chain_name,
+                )
+                return False
+            logger.info('Syncing chain nginx config')
+            manager = ChainProxyManager(self.chain_name, dutils=self.dutils)
+            if enabled:
+                # skaled moves behind nginx only once it runs, the monitor then makes the move
+                manager.start_nginx()
+            manager.sync(expected)
+        else:
+            logger.info('nginx_config - ok')
         return initial_status
 
     @BaseActionManager.monitor_block
@@ -188,6 +217,15 @@ class BaseSkaledActionManager(BaseActionManager):
         return True
 
     @BaseActionManager.monitor_block
+    def cleanup_skaled_state_files(self) -> bool:
+        """Drop skaled status and exit schedule left from the removed container"""
+        logger.info('Removing skaled state files')
+        rm_skaled_status(self.name)
+        if self.esfm.exists():
+            self.esfm.rm()
+        return True
+
+    @BaseActionManager.monitor_block
     def update_config(self) -> bool:
         logger.info('Syncing skaled config with upstream')
         return self.cfm.sync_skaled_config_with_upstream()
@@ -202,10 +240,6 @@ class BaseSkaledActionManager(BaseActionManager):
             self.dutils.display_container_logs(container_name)
         else:
             logger.warning(f"sChain {self.name}: container doesn't exists, could not show logs")
-
-    @BaseActionManager.monitor_block
-    def notify_repair_mode(self) -> None:
-        notify_repair_mode(self.node_config.all(), self.name)
 
     @BaseActionManager.monitor_block
     def update_repair_ts(self, new_ts: int) -> None:

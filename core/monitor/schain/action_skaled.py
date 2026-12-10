@@ -51,7 +51,6 @@ from core.monitor.action_base import (
     BaseActionManager,
     BaseSkaledActionManager,
 )
-from core.node_config import NodeConfig
 from core.schains.cleaner import remove_ima_container, remove_skaled_container
 from core.schains.external_config import ExternalConfig
 from core.schains.limits import get_schain_type
@@ -71,7 +70,6 @@ class SkaledActionManager(BaseSkaledActionManager):
         schain: Schain,
         rule_controller: IRuleController,
         checks: SkaledChecks,
-        node_config: NodeConfig,
         ncli_status: NodeCliStatus,
         econfig: Optional[ExternalConfig] = None,
         dutils: DockerUtils | None = None,
@@ -83,7 +81,6 @@ class SkaledActionManager(BaseSkaledActionManager):
             chain_name=schain.name,
             rule_controller=rule_controller,
             checks=checks,
-            node_config=node_config,
             dutils=dutils,
             node_options=node_options,
             post_run_delay=post_run_delay,
@@ -116,7 +113,7 @@ class SkaledActionManager(BaseSkaledActionManager):
             start_ts,
         )
         snapshot_from = self.ncli_status.snapshot_from if self.ncli_status else None
-        monitor_skaled_container(
+        started = monitor_skaled_container(
             self.chain_name,
             chain_record=self.chain_record,
             skaled_status=self.skaled_status,
@@ -127,9 +124,12 @@ class SkaledActionManager(BaseSkaledActionManager):
             dutils=self.dutils,
             passive_node=is_passive(),
             historic_state=self.node_options.historic_state,
+            part_of_node=self.schain.part_of_node,
         )
+        # the checks' record was read before this start, which may have changed the port mode
+        self.checks.chain_record.rpc_proxy_mode = self.chain_record.rpc_proxy_mode
         time.sleep(self.post_run_delay)
-        return True
+        return started
 
     @BaseActionManager.monitor_block
     def volume(self) -> bool:
@@ -206,7 +206,11 @@ class SkaledActionManager(BaseSkaledActionManager):
             ima_data = ImaData(linked=self.econfig.ima_linked, chain_id=self.econfig.chain_id)
             logger.info('Running IMA container watchman')
             monitor_ima_container(
-                self.chain_name, ima_data, migration_ts=migration_ts, dutils=self.dutils
+                self.chain_name,
+                ima_data,
+                migration_ts=migration_ts,
+                dutils=self.dutils,
+                part_of_node=self.schain.part_of_node,
             )
         else:
             logger.info('ima_container - ok')

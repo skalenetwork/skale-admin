@@ -19,17 +19,16 @@
 
 import logging
 import time
-from multiprocessing import Process
 from typing import Optional
 
-from skale import SkaleIma, SkaleManager
+from skale import SkaleManager
 from skale.types.schain import SchainStructure
 
 from core.manager_cache import ManagerCache
 from core.monitor.schain.main import start_tasks
 from core.node_config import NodeConfig
-from core.schains.notifications import notify_if_not_enough_balance
 from core.schains.process import (
+    FORK_CONTEXT,
     get_schain_process_info,
     is_monitor_process_alive,
     terminate_process,
@@ -41,19 +40,16 @@ logger = logging.getLogger(__name__)
 
 
 def run_process_manager(
-    skale: SkaleManager, skale_ima: SkaleIma, node_config: NodeConfig, manager_cache: ManagerCache
+    skale: SkaleManager, node_config: NodeConfig, manager_cache: ManagerCache
 ) -> None:
     logger.info('Process manager started')
-    node_info = node_config.all()
-    notify_if_not_enough_balance(skale, node_info)
     for schain in manager_cache.schains:
-        run_pm_schain(skale, skale_ima, node_config, schain, manager_cache)
+        run_pm_schain(skale, node_config, schain, manager_cache)
     logger.info('Process manager procedure finished')
 
 
 def run_pm_schain(
     skale: SkaleManager,
-    skale_ima: SkaleIma,
     node_config: NodeConfig,
     schain: SchainStructure,
     manager_cache: ManagerCache,
@@ -83,8 +79,8 @@ def run_pm_schain(
         else:
             logger.info('%s Process is running: PID = %d', log_prefix, pid)
     else:
-        process = Process(
-            name=schain.name, target=start_tasks, args=(schain, node_config, skale_ima)
+        process = FORK_CONTEXT.Process(
+            name=schain.name, target=start_tasks, args=(schain, node_config)
         )
         process.start()
         logger.info('Process started for %s', schain.name)

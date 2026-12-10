@@ -27,6 +27,8 @@ from core.checks.schain import SkaledChecks
 from core.config.schain.main import get_number_of_secret_shares
 from core.monitor.monitor_base import BaseSkaledMonitor
 from core.monitor.schain.action_skaled import SkaledActionManager
+from core.nginx import is_rpc_proxy_mode_changed
+from tools.docker_utils import DockerUtils
 from tools.helper import is_passive
 from tools.resources import get_statsd_client
 from web.models.schain import SChainRecord
@@ -59,6 +61,8 @@ class RegularSkaledMonitor(BaseSChainSkaledMonitor):
             self.am.skaled_container()
         else:
             self.am.reset_restart_counter()
+        if not self.checks.nginx_config:
+            self.am.nginx_config()
         if not self.checks.rpc:
             self.am.skaled_rpc()
         if not self.checks.ima_container and not is_passive():
@@ -75,11 +79,17 @@ class SnapshotSkaledMonitor(BaseSChainSkaledMonitor):
             self.am.firewall_rules()
         if not self.checks.volume:
             self.am.volume()
+        skaled_started = True
         if not self.checks.skaled_container:
-            self.am.skaled_container(download_snapshot=True)
+            skaled_started = self.am.skaled_container(download_snapshot=True, abort_on_exit=False)
         else:
             self.am.reset_restart_counter()
-        self.am.update_repair_ts(new_ts=int(time.time()))
+        if not self.checks.nginx_config:
+            self.am.nginx_config()
+        if skaled_started:
+            self.am.update_repair_ts(new_ts=int(time.time()))
+        else:
+            logger.warning('Skaled was not started, keeping repair request')
 
 
 class RepairSkaledMonitor(BaseSChainSkaledMonitor):
@@ -93,17 +103,28 @@ class RepairSkaledMonitor(BaseSChainSkaledMonitor):
             'Repair mode execution, exit_code_ok: %s',
             self.checks.exit_code_ok.status,
         )
-        self.am.notify_repair_mode()
         self.am.cleanup_schain_docker_entity()
+        if self.am.skaled_status.exit_time_reached and not self.checks.config_updated:
+            # Skaled stopped at its scheduled exit to switch config. The status that
+            # records it is removed below, so UpdateConfigSkaledMonitor would never run
+            logger.info('Exit time reached, syncing config before repair')
+            self.am.update_config()
+        self.am.cleanup_skaled_state_files()
         if not self.checks.firewall_rules:
             self.am.firewall_rules()
         if not self.checks.volume:
             self.am.volume()
+        skaled_started = True
         if not self.checks.skaled_container:
-            self.am.skaled_container(download_snapshot=True)
+            skaled_started = self.am.skaled_container(download_snapshot=True, abort_on_exit=False)
         else:
             self.am.reset_restart_counter()
-        self.am.update_repair_ts(new_ts=int(time.time()))
+        if not self.checks.nginx_config:
+            self.am.nginx_config()
+        if skaled_started:
+            self.am.update_repair_ts(new_ts=int(time.time()))
+        else:
+            logger.warning('Skaled was not started, keeping repair request')
 
 
 class BackupSkaledMonitor(BaseSChainSkaledMonitor):
@@ -117,19 +138,29 @@ class BackupSkaledMonitor(BaseSChainSkaledMonitor):
             self.am.volume()
         if not self.checks.firewall_rules:
             self.am.firewall_rules()
+        skaled_started = True
         if not self.checks.skaled_container:
-            self.am.skaled_container(download_snapshot=True)
+            skaled_started = self.am.skaled_container(download_snapshot=True, abort_on_exit=False)
         else:
             self.am.reset_restart_counter()
+        if not self.checks.nginx_config:
+            self.am.nginx_config()
         if not self.checks.ima_container:
             self.am.ima_container()
-        self.am.disable_backup_run()
+        if skaled_started:
+            self.am.disable_backup_run()
+        elif is_skaled_repair_requested(self.am.skaled_status):
+            # Backup mode is checked before repair mode, keeping it would block the repair
+            logger.warning('Skaled requested repair, leaving backup mode to repair mode')
+            self.am.disable_backup_run()
+        else:
+            logger.warning('Skaled was not started, keeping backup mode')
 
 
 class RecreateSkaledMonitor(BaseSChainSkaledMonitor):
     """
-    When recreate requested from node-cli (currently only for new SSL certs) -
-    safely remove skaled container and start again
+    When new SSL certs arrive or the RPC proxy flag changes -
+    safely remove skaled container and start again on the ports the flag asks for
     """
 
     def execute(self) -> None:
@@ -154,6 +185,8 @@ class UpdateConfigSkaledMonitor(BaseSChainSkaledMonitor):
             self.am.volume()
         self.am.reset_exit_schedule()
         self.am.recreated_chain_containers(abort_on_exit=False)
+        if not self.checks.nginx_config:
+            self.am.nginx_config()
 
 
 class ReloadGroupSkaledMonitor(BaseSChainSkaledMonitor):
@@ -170,6 +203,8 @@ class ReloadGroupSkaledMonitor(BaseSChainSkaledMonitor):
             self.am.skaled_container()
         else:
             self.am.reset_restart_counter()
+        if not self.checks.nginx_config:
+            self.am.nginx_config()
         if not self.checks.rpc:
             self.am.skaled_rpc()
         if not self.checks.ima_container:
@@ -191,6 +226,8 @@ class ReloadIpSkaledMonitor(BaseSChainSkaledMonitor):
             self.am.skaled_container()
         else:
             self.am.reset_restart_counter()
+        if not self.checks.nginx_config:
+            self.am.nginx_config()
         if not self.checks.rpc:
             self.am.skaled_rpc()
         if not self.checks.ima_container:
@@ -224,9 +261,15 @@ class NewNodeSkaledMonitor(BaseSChainSkaledMonitor):
         if not self.checks.firewall_rules:
             self.am.firewall_rules()
         if not self.checks.skaled_container:
-            self.am.skaled_container(download_snapshot=True, start_ts=self.am.upstream_finish_ts)
+            self.am.skaled_container(
+                download_snapshot=True,
+                start_ts=self.am.upstream_finish_ts,
+                abort_on_exit=False,
+            )
         else:
             self.am.reset_restart_counter()
+        if not self.checks.nginx_config:
+            self.am.nginx_config()
         if not self.checks.ima_container:
             self.am.ima_container()
 
@@ -271,6 +314,12 @@ def is_recreate_mode(status: Dict, schain_record: SChainRecord) -> bool:
     return status['skaled_container'] and ssl_reload_needed(schain_record)
 
 
+def is_rpc_proxy_switch_mode(
+    status: Dict, schain_record: SChainRecord, dutils: DockerUtils | None = None
+) -> bool:
+    return status['skaled_container'] and is_rpc_proxy_mode_changed(schain_record, dutils=dutils)
+
+
 def is_new_node_mode(schain_record: SChainRecord, finish_ts: Optional[int]) -> bool:
     ts = int(time.time())
     secret_shares_number = get_number_of_secret_shares(schain_record.name)
@@ -279,12 +328,17 @@ def is_new_node_mode(schain_record: SChainRecord, finish_ts: Optional[int]) -> b
     return finish_ts > ts and secret_shares_number == 1
 
 
+def is_skaled_repair_requested(skaled_status: Optional[SkaledStatus]) -> bool:
+    if skaled_status is None:
+        return False
+    return bool(skaled_status.clear_data_dir and skaled_status.start_from_snapshot)
+
+
 def is_skaled_repair_internal(check_status: Dict, skaled_status: Optional[SkaledStatus]) -> bool:
     if skaled_status is None:
         return False
     skaled_status.log()
-    needs_repair = skaled_status.clear_data_dir and skaled_status.start_from_snapshot
-    return not check_status['skaled_container'] and needs_repair
+    return not check_status['skaled_container'] and is_skaled_repair_requested(skaled_status)
 
 
 def no_config(check_status: Dict) -> bool:
@@ -308,7 +362,9 @@ def get_skaled_monitor(
     if is_passive():
         if no_config(check_status):
             mon_type = NoConfigSkaledMonitor
-        elif is_recreate_mode(check_status, schain_record):
+        elif is_recreate_mode(check_status, schain_record) or is_rpc_proxy_switch_mode(
+            check_status, schain_record, action_manager.dutils
+        ):
             mon_type = RecreateSkaledMonitor
         elif is_repair_mode(schain_record, check_status, skaled_status, ncli_status, False):
             mon_type = SnapshotSkaledMonitor
@@ -330,6 +386,8 @@ def get_skaled_monitor(
         mon_type = RecreateSkaledMonitor
     elif is_new_node_mode(schain_record, action_manager.finish_ts):
         mon_type = NewNodeSkaledMonitor
+    elif is_rpc_proxy_switch_mode(check_status, schain_record, action_manager.dutils):
+        mon_type = RecreateSkaledMonitor
     elif is_config_update_time(check_status, skaled_status):
         mon_type = UpdateConfigSkaledMonitor
     elif is_reload_group_mode(check_status, action_manager.upstream_finish_ts):

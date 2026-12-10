@@ -77,7 +77,6 @@ def test_register_info(unregistered_node: Node):
     # Register new node and check that it successfully created on contracts
     with mock.patch('core.node.update_monitoring_services'):
         res = unregistered_node.register(ip, public_ip, port, name, domain_name=DEFAULT_DOMAIN_NAME)
-        # schain_base_port keeps its passive-mode meaning and stays unset
         assert unregistered_node.config.schain_base_port == -1
         assert unregistered_node.config.node_base_port == int(port)
     assert res['status'] == 'ok'
@@ -156,11 +155,13 @@ def test_exit_status_active_forzen(skale, node):
 
     skale.nodes.init_exit(node.config.id)
     node.exit({})
-    exit_status_data = node.get_exit_status()
-    assert list(exit_status_data.keys()) == ['status', 'data', 'exit_time']
-    assert exit_status_data['status'] == NodeExitStatus.COMPLETED.name
-    assert exit_status_data['exit_time'] != 0
-    assert node.info['status'] == NodeStatus.LEFT.value
+    with mock.patch('core.node.time') as time_mock:
+        time_mock.time.return_value = skale.nodes.node_finish_time(node.config.id) + 1
+        exit_status_data = node.get_exit_status()
+        assert list(exit_status_data.keys()) == ['status', 'data', 'exit_time']
+        assert exit_status_data['status'] == NodeExitStatus.COMPLETED.name
+        assert exit_status_data['exit_time'] != 0
+        assert node.info['status'] == NodeStatus.LEFT.value
 
     future_ts = int(time.time()) + 1000
     node.skale.nodes.node_finish_time = mock.Mock(return_value=future_ts)

@@ -1,4 +1,5 @@
 from time import sleep
+from unittest import mock
 
 import pytest
 from flask import Flask, appcontext_pushed, g
@@ -58,22 +59,36 @@ def unregistered_skale_bp(skale, dutils):
 
 
 def test_sgx(skale_bp, skale, st):
+    sgx = SgxClient(str(st.sgx_url), SGX_CERTIFICATES_FOLDER)
+    account = sgx.generate_key()
     config = NodeConfig()
-    config.sgx_key_name = TEST_SGX_KEYNAME
+    config.sgx_key_name = account.name
 
     data = get_bp_data(skale_bp, get_api_url(BLUEPRINT_NAME, 'sgx'))
-    sgx = SgxClient(str(st.sgx_url), SGX_CERTIFICATES_FOLDER)
     version = sgx.get_server_version()
     assert data == {
         'payload': {
             'sgx_server_url': str(st.sgx_url),
             'status_zmq': True,
             'status_https': True,
+            'status_key': True,
+            'status_signing': True,
             'sgx_wallet_version': version,
-            'sgx_keyname': TEST_SGX_KEYNAME,
+            'sgx_keyname': account.name,
         },
         'status': 'ok',
     }
+
+
+def test_sgx_unknown_key(skale_bp, skale, st):
+    config = NodeConfig()
+    config.sgx_key_name = TEST_SGX_KEYNAME
+
+    data = get_bp_data(skale_bp, get_api_url(BLUEPRINT_NAME, 'sgx'))
+    payload = data['payload']
+    assert payload['status_https'] is True
+    assert payload['status_key'] is False
+    assert payload['status_signing'] is False
 
 
 def test_endpoint_info(skale_bp, skale):
@@ -92,11 +107,17 @@ def test_meta_info(skale_bp, meta_file):
     assert data == {'status': 'ok', 'payload': meta_info}
 
 
-def test_btrfs_info(skale_bp, skale):
-    data = get_bp_data(skale_bp, get_api_url(BLUEPRINT_NAME, 'btrfs-info'))
-    assert data['status'] == 'ok'
-    payload = data['payload']
-    assert payload['kernel_module'] is False
+@pytest.mark.parametrize(
+    'modules, loaded',
+    [
+        ('ext4 999424 1 - Live 0x0\n', False),
+        ('btrfs 1859584 0 - Live 0x0\next4 999424 1 - Live 0x0\n', True),
+    ],
+)
+def test_btrfs_info(skale_bp, skale, modules, loaded):
+    with mock.patch('core.node.open', mock.mock_open(read_data=modules), create=True):
+        data = get_bp_data(skale_bp, get_api_url(BLUEPRINT_NAME, 'btrfs-info'))
+    assert data == {'status': 'ok', 'payload': {'kernel_module': loaded}}
 
 
 def test_containers(skale_bp, dutils):

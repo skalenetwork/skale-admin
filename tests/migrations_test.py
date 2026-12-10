@@ -6,7 +6,6 @@ from peewee import CharField, Model, SqliteDatabase
 from playhouse.migrate import SqliteMigrator
 
 from tests.utils import generate_random_name
-from tools.constants.db import DB_PRAGMAS
 from web.migrations import (
     add_config_version_field,
     add_failed_rpc_count_field,
@@ -17,7 +16,10 @@ from web.migrations import (
     add_repair_date_field,
     add_repair_mode_field,
     add_restart_count_field,
+    add_rpc_proxy_mode_field,
     add_ssl_change_date_field,
+    find_column,
+    run_migrations,
 )
 
 TEST_DB_FILE = 'test-skale.db'
@@ -27,7 +29,7 @@ NUMBER_OF_RECORDS = 5
 
 @pytest.fixture
 def test_db():
-    db = SqliteDatabase(TEST_DB_FILE, DB_PRAGMAS)
+    db = SqliteDatabase(TEST_DB_FILE)
     with db:
         yield db
     os.remove(TEST_DB_FILE)
@@ -122,3 +124,13 @@ def test_add_repair_date_field(upserted_db, migrator, model):
     add_repair_date_field(upserted_db, migrator)
     for r in model.select().execute():
         r.repair_date < datetime.now()
+
+
+def test_add_rpc_proxy_mode_field(test_db, migrator, model):
+    model.create(name='old')
+    run_migrations(test_db, migrator)
+    assert find_column(test_db, 'SChainRecord', 'rpc_proxy_mode')
+    # a second run finds the column and does nothing
+    add_rpc_proxy_mode_field(test_db, migrator)
+    # an existing record keeps its container on the public ports
+    assert test_db.execute_sql('SELECT rpc_proxy_mode FROM schainrecord').fetchall() == [(0,)]

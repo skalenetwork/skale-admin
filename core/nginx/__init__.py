@@ -2,7 +2,7 @@
 #
 #   This file is part of SKALE Admin
 #
-#   Copyright (C) 2020 SKALE Labs
+#   Copyright (C) 2026-Present SKALE Labs
 #
 #   This program is free software: you can redistribute it and/or modify
 #   it under the terms of the GNU Affero General Public License as published by
@@ -17,23 +17,13 @@
 #   You should have received a copy of the GNU Affero General Public License
 #   along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-import logging
-
-from celery import Celery
-from telegram import Bot
-
-from tools.constants.db import REDIS_URI
-
-# No more than 20 per minute
-NOTIFICATIONS_RATE_LIMIT = '20/m'
-
-logger = logging.getLogger(__name__)
-
-app = Celery('tasks', broker=REDIS_URI)
-
-
-@app.task(rate_limit=NOTIFICATIONS_RATE_LIMIT)
-def send_message_to_telegram(api_key, chat_id, message, bot=None):
-    bot = bot or Bot(api_key)
-    logger.info(f'Sending message to telegram {message}')
-    return bot.send_message(chat_id=chat_id, text=message)
+from .config import (  # noqa
+    ChainProxyConfig,
+    build_chain_proxy_config,
+    chain_ident,
+    ips_to_cidrs,
+    ranges_to_cidrs,
+)
+from .manager import ChainProxyManager, NginxContainer  # noqa
+from .mode import is_rpc_proxy_mode_changed, target_rpc_proxy_mode  # noqa
+from .params import get_nginx_params, is_rpc_proxy_due, is_rpc_proxy_enabled  # noqa
