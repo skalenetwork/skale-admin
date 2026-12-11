@@ -172,6 +172,7 @@ def run_passive() -> None:
     st = get_settings(SkalePassiveSettings)
     try:
         init_db()
+        cleanup_schains_pids()
         worker_passive(st.schain_name)
     except Exception:
         logger.exception('Sync node worker failed')
