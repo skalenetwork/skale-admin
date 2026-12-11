@@ -147,6 +147,23 @@ def test_cleanup_schains_pids(
     assert not process_report.exists()
 
 
+def test_run_passive_cleans_stale_process_report(tmp_dir, _schain_name):
+    process_report = ProcessReport(_schain_name)
+    process_report.update(os.getpid(), int(time.time()))
+    with mock.patch('tools.logger.init_admin_logger'):
+        import skale_admin
+    with (
+        mock.patch.object(
+            skale_admin, 'get_settings', return_value=mock.Mock(schain_name=_schain_name)
+        ),
+        mock.patch.object(skale_admin, 'init_db'),
+        mock.patch.object(skale_admin, 'worker_passive') as worker_passive,
+    ):
+        skale_admin.run_passive()
+    worker_passive.assert_called_once_with(_schain_name)
+    assert not process_report.exists()
+
+
 def test_run_pm_schain_passes_no_web3_objects_to_the_process(node_config: NodeConfig):
     schain = get_schain_struct(_test_schain_name='fork-safety')
     skale = mock.MagicMock()
