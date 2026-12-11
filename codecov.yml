@@ -1,2 +1,6 @@
+codecov:
+  notify:
+    after_n_builds: 3
+
 github_checks:
   annotations: false
